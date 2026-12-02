@@ -15,11 +15,34 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Configure CMake (Visual Studio 2022 x64)
-        run: cmake -B build -G "Visual Studio 17 2022" -A x64
+      - name: Configure & Build Release (VST3 & Standalone)
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = $null
+          if (Test-Path $vswhere) {
+            & $vswhere -all -products * -property displayName
+            $vsPath = (& $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1)
+            if (-not $vsPath) {
+              $vsPath = (& $vswhere -latest -products * -property installationPath | Select-Object -First 1)
+            }
+          }
 
-      - name: Build Release (VST3 & Standalone)
-        run: cmake --build build --config Release --parallel
+          cmake --version
+          cmake -B build -A x64
+          if ($LASTEXITCODE -eq 0) {
+            cmake --build build --config Release --parallel
+            if ($LASTEXITCODE -ne 0) { throw "CMake MSBuild failed." }
+          } else {
+            Write-Host "Default VS generator not matched; falling back to vcvars64 + Ninja..."
+            if (Test-Path build) { Remove-Item -Recurse -Force build }
+            if (-not $vsPath) { throw "Visual Studio installation not found via vswhere." }
+            $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
+            if (-not (Test-Path $vcvars)) { throw "vcvars64.bat not found at $vcvars" }
+
+            cmd /c "`"$vcvars`" && cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build --parallel"
+            if ($LASTEXITCODE -ne 0) { throw "CMake Ninja build failed." }
+          }
 
       - name: Package VST3 & Standalone Artifacts
         shell: pwsh
@@ -27,14 +50,14 @@ jobs:
           New-Item -ItemType Directory -Force -Path "dist/VST3" | Out-Null
           New-Item -ItemType Directory -Force -Path "dist/Standalone" | Out-Null
 
-          $vst3Path = "build/AureliaVocal_artefacts/Release/VST3/AureliaVocal.vst3"
-          $exePath  = "build/AureliaVocal_artefacts/Release/Standalone/AureliaVocal.exe"
+          $vst3Item = Get-ChildItem -Path "build" -Filter "AureliaVocal.vst3" -Directory -Recurse | Select-Object -First 1
+          $exeItem  = Get-ChildItem -Path "build" -Filter "AureliaVocal.exe"  -File      -Recurse | Select-Object -First 1
 
-          if (-not (Test-Path $vst3Path)) { throw "VST3 artifact not found: $vst3Path" }
-          if (-not (Test-Path $exePath))  { throw "Standalone artifact not found: $exePath" }
+          if (-not $vst3Item) { throw "VST3 artifact (AureliaVocal.vst3) not found in build output." }
+          if (-not $exeItem)  { throw "Standalone artifact (AureliaVocal.exe) not found in build output." }
 
-          Copy-Item -Recurse -Force $vst3Path "dist/VST3/AureliaVocal.vst3"
-          Copy-Item -Force $exePath "dist/Standalone/AureliaVocal.exe"
+          Copy-Item -Recurse -Force $vst3Item.FullName "dist/VST3/AureliaVocal.vst3"
+          Copy-Item -Force          $exeItem.FullName  "dist/Standalone/AureliaVocal.exe"
 
           Get-ChildItem -Recurse "dist"
 
