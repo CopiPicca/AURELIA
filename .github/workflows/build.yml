@@ -1,0 +1,46 @@
+name: Build AureliaVocal (Windows VST3 & Standalone)
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure CMake (Visual Studio 2022 x64)
+        run: cmake -B build -G "Visual Studio 17 2022" -A x64
+
+      - name: Build Release (VST3 & Standalone)
+        run: cmake --build build --config Release --parallel
+
+      - name: Package VST3 & Standalone Artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "dist/VST3" | Out-Null
+          New-Item -ItemType Directory -Force -Path "dist/Standalone" | Out-Null
+
+          $vst3Path = "build/AureliaVocal_artefacts/Release/VST3/AureliaVocal.vst3"
+          $exePath  = "build/AureliaVocal_artefacts/Release/Standalone/AureliaVocal.exe"
+
+          if (-not (Test-Path $vst3Path)) { throw "VST3 artifact not found: $vst3Path" }
+          if (-not (Test-Path $exePath))  { throw "Standalone artifact not found: $exePath" }
+
+          Copy-Item -Recurse -Force $vst3Path "dist/VST3/AureliaVocal.vst3"
+          Copy-Item -Force $exePath "dist/Standalone/AureliaVocal.exe"
+
+          Get-ChildItem -Recurse "dist"
+
+      - name: Upload Windows Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: AureliaVocal-Windows-x64
+          path: dist/
+          retention-days: 30
